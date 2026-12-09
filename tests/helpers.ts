@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import app from '@/app';
 import User from '@/api/users/model';
 import Site from '@/api/sites/model';
+import { signUserToken } from '@/services/express';
 
 let ipCounter = 0;
 
@@ -51,3 +52,18 @@ export const guestComment = (overrides: Record<string, unknown> = {}) => ({
 });
 
 export const flush = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Token scoped to `domain`, as issued by POST /api/auth/verify */
+export const createScopedUser = async (
+  email: string,
+  domain: string,
+  opts: { name?: string; role?: number } = {}
+) => {
+  const user = await User.create({
+    email,
+    name: opts.name,
+    role: opts.role ?? 1,
+    isVerified: true
+  });
+  return { user, token: signUserToken(user, domain) };
+};

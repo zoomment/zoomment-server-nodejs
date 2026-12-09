@@ -11,6 +11,41 @@ import {
   isDuplicateKeyError
 } from '@/utils';
 
+/** Meta tag a site owner adds to their pages to prove ownership */
+export const siteMetaTag = (userId: string) =>
+  `<meta name="zoomment" content="${userId}" />`;
+
+/**
+ * Checks the page's `zoomment` meta tag equals the user id and creates the site for the
+ * URL's hostname. 404 'Meta tag not found' / 401 'Website already exists'.
+ */
+export const verifyAndCreateSite = async (userId: string, websiteUrl: URL) => {
+  const domain = websiteUrl.hostname;
+
+  // Throws 400 for private/loopback/link-local targets; follows same-host redirects only
+  const token = await fetchSiteToken(websiteUrl.href);
+
+  if (token !== userId) {
+    throw new NotFoundError('Meta tag not found');
+  }
+
+  const exists = await Site.exists({ domain });
+  if (exists) {
+    throw new UnauthorizedError('Website already exists');
+  }
+
+  try {
+    return await Site.create({
+      verified: true,
+      userId,
+      domain
+    });
+  } catch (e) {
+    if (isDuplicateKeyError(e)) throw new UnauthorizedError('Website already exists');
+    throw e;
+  }
+};
+
 export const add = asyncRoute(async (req, res) => {
   // Validate input
   const data = parseOrThrow(siteSchema, req.body);
@@ -24,31 +59,7 @@ export const add = asyncRoute(async (req, res) => {
     throw new BadRequestError('Only http and https URLs are allowed');
   }
 
-  const domain = websiteUrl.hostname;
-
-  // Throws 400 for private/loopback/link-local targets; follows same-host redirects only
-  const token = await fetchSiteToken(websiteUrl.href);
-
-  if (token !== req.user.id) {
-    throw new NotFoundError('Meta tag not found');
-  }
-
-  const exists = await Site.exists({ domain });
-  if (exists) {
-    throw new UnauthorizedError('Website already exists');
-  }
-
-  let site;
-  try {
-    site = await Site.create({
-      verified: true,
-      userId: req.user.id,
-      domain
-    });
-  } catch (e) {
-    if (isDuplicateKeyError(e)) throw new UnauthorizedError('Website already exists');
-    throw e;
-  }
+  const site = await verifyAndCreateSite(req.user.id, websiteUrl);
 
   res.json(site);
 });

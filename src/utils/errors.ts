@@ -40,6 +40,13 @@ export class NotFoundError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  constructor(message = 'Too many requests, please try again later') {
+    super(429, message);
+    this.name = 'TooManyRequestsError';
+  }
+}
+
 export class ValidationError extends AppError {
   public readonly errors: string[];
 

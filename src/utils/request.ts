@@ -102,3 +102,26 @@ export const getFingerprint = (
 
 export const isDuplicateKeyError = (e: unknown) =>
   typeof e === 'object' && e !== null && (e as { code?: number }).code === 11000;
+
+/** Hostname of an http(s) URL; throws 400 for anything else */
+export const httpUrlHostname = (value: string, message = 'Invalid page URL'): string => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new BadRequestError(message);
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) {
+    throw new BadRequestError(message);
+  }
+  return url.hostname;
+};
+
+/** Hostname of DASHBOARD_URL (the website dashboard), or undefined if not configured */
+export const getDashboardDomain = (): string | undefined => {
+  try {
+    return new URL(process.env.DASHBOARD_URL as string).hostname || undefined;
+  } catch {
+    return undefined;
+  }
+};

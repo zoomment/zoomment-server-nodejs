@@ -22,6 +22,18 @@ describe('POST /api/comments', () => {
     expect(res.body.domain).toBe('blog.example.com');
   });
 
+  it('rejects a pageId on a different site than pageUrl', async () => {
+    const res = await api('post', '/api/comments').send(
+      guestComment({
+        pageUrl: 'https://blog.example.com/post',
+        pageId: 'victim.example.com/post'
+      })
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('pageId does not match pageUrl');
+    expect(await Comment.countDocuments({})).toBe(0);
+  });
+
   it('keeps HTML-escaped storage of body/author', async () => {
     const res = await api('post', '/api/comments').send(
       guestComment({ body: 'a < b & <script>alert(1)</script><b>ok</b>' })

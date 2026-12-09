@@ -1,6 +1,9 @@
 import { TComment, TUser } from '@/types';
 import { cleanEmail, cleanName, sanitizeText, sanitizeCommentBody } from '@/utils';
 import crypto from 'crypto';
+import mongoose from 'mongoose';
+import Comment from './model';
+import Vote from '@/api/votes/model';
 
 interface CommentInput {
   pageUrl: string;
@@ -85,3 +88,27 @@ export const shouldSendVerificationEmail = (email: string, now = Date.now()) => 
 };
 
 export const resetVerificationEmailThrottle = () => verificationEmailSentAt.clear();
+
+/** Collects ids of all comments in the reply tree below `id` */
+const collectDescendantIds = async (id: string) => {
+  const result: string[] = [];
+  let frontier = [id];
+  // Bounded depth to protect against pathological data
+  for (let depth = 0; depth < 20 && frontier.length; depth++) {
+    const children = await Comment.find({ parentId: mongoose.trusted({ $in: frontier }) })
+      .select('_id')
+      .lean();
+    frontier = children.map(c => String(c._id));
+    result.push(...frontier);
+  }
+  return result;
+};
+
+/** Cascade after deleting comment `id`: removes its reply tree and all their votes */
+export const deleteRepliesAndVotes = async (id: string) => {
+  const replyIds = await collectDescendantIds(id);
+  if (replyIds.length) {
+    await Comment.deleteMany({ _id: mongoose.trusted({ $in: replyIds }) });
+  }
+  await Vote.deleteMany({ commentId: mongoose.trusted({ $in: [id, ...replyIds] }) });
+};

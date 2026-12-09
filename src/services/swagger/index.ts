@@ -140,6 +140,46 @@ const options: swaggerJsdoc.Options = {
             count: { type: 'number', example: 150 }
           }
         },
+        OwnerSite: {
+          type: 'object',
+          properties: {
+            connected: { type: 'boolean', example: true },
+            domain: {
+              type: 'string',
+              example: 'example.com',
+              description: 'Only when connected is false'
+            },
+            ownedByOther: {
+              type: 'boolean',
+              example: false,
+              description: 'Only when connected is false'
+            },
+            site: {
+              type: 'object',
+              description: 'Only when connected is true',
+              properties: {
+                _id: { type: 'string', example: '507f1f77bcf86cd799439011' },
+                domain: { type: 'string', example: 'example.com' },
+                createdAt: { type: 'string', format: 'date-time' }
+              }
+            },
+            metaTag: {
+              type: 'string',
+              example: '<meta name="zoomment" content="507f1f77bcf86cd799439011" />'
+            }
+          }
+        },
+        ConfirmCodeInput: {
+          type: 'object',
+          required: ['code'],
+          properties: {
+            code: {
+              type: 'string',
+              example: '123456',
+              description: "Code from POST /auth/code with purpose 'confirm'"
+            }
+          }
+        },
         Error: {
           type: 'object',
           properties: {
@@ -471,7 +511,264 @@ const options: swaggerJsdoc.Options = {
         }
       },
 
+      // Auth (6-digit email codes, domain-scoped tokens)
+      '/auth/code': {
+        post: {
+          tags: ['Auth'],
+          summary: 'Email a 6-digit sign-in or confirmation code',
+          description:
+            "The code is bound to the pageUrl hostname. purpose 'confirm' requires a scoped token: the code goes to the token user's email for the token domain (email/pageUrl optional, must match). Always responds { message: 'Code sent' }. Limits: 3 codes per email per 10 min, 10 requests per IP per 15 min.",
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    email: { type: 'string', format: 'email' },
+                    pageUrl: {
+                      type: 'string',
+                      format: 'uri',
+                      example: 'https://example.com/post/1'
+                    },
+                    purpose: {
+                      type: 'string',
+                      enum: ['login', 'confirm'],
+                      default: 'login'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: { description: 'Code sent' },
+            400: { description: 'Invalid input' },
+            403: { description: 'Confirm code without a matching scoped token' },
+            429: { description: 'Too many codes requested' }
+          }
+        }
+      },
+      '/auth/verify': {
+        post: {
+          tags: ['Auth'],
+          summary: 'Exchange a sign-in code for a domain-scoped token (90 days)',
+          description:
+            'Codes expire after 10 minutes, are single-use and are invalidated after 5 failed attempts. Marks the user and their past comments verified.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['email', 'code', 'pageUrl'],
+                  properties: {
+                    email: { type: 'string', format: 'email' },
+                    code: { type: 'string', example: '123456' },
+                    pageUrl: { type: 'string', format: 'uri' }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: 'Signed in',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      token: { type: 'string' },
+                      user: {
+                        type: 'object',
+                        properties: {
+                          id: { type: 'string' },
+                          email: { type: 'string' },
+                          name: { type: 'string' },
+                          role: { type: 'number' }
+                        }
+                      },
+                      isOwner: { type: 'boolean' }
+                    }
+                  }
+                }
+              }
+            },
+            400: { description: 'Invalid or expired code' }
+          }
+        }
+      },
+
+      // Owner (in-widget dashboard, scoped to the token domain)
+      '/owner/site': {
+        get: {
+          tags: ['Owner'],
+          summary: 'Connection state of the token domain',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again").',
+          security: [{ tokenAuth: [] }],
+          responses: {
+            200: {
+              description: 'Site state',
+              content: {
+                'application/json': { schema: { $ref: '#/components/schemas/OwnerSite' } }
+              }
+            }
+          }
+        },
+        delete: {
+          tags: ['Owner'],
+          summary: 'Disconnect the site (comments are kept)',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again"). The user must own the site of the token domain.',
+          security: [{ tokenAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ConfirmCodeInput' }
+              }
+            }
+          },
+          responses: {
+            200: { description: 'Site deleted ({ _id })' },
+            400: { description: 'Missing or invalid confirmation code' },
+            403: { description: 'Forbidden' }
+          }
+        }
+      },
+      '/owner/site/connect': {
+        post: {
+          tags: ['Owner'],
+          summary: 'Connect the token domain after verifying its meta tag',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again"). url defaults to https://<token domain>/ and must be on the token domain.',
+          security: [{ tokenAuth: [] }],
+          requestBody: {
+            required: false,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    url: {
+                      type: 'string',
+                      format: 'uri',
+                      example: 'https://example.com/'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: 'Site connected',
+              content: {
+                'application/json': { schema: { $ref: '#/components/schemas/OwnerSite' } }
+              }
+            },
+            400: { description: 'Invalid URL or URL on another host' },
+            401: { description: 'Website already exists' },
+            404: { description: 'Meta tag not found' }
+          }
+        }
+      },
+      '/owner/comments': {
+        get: {
+          tags: ['Owner'],
+          summary: 'All comments of the site, newest first',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again"). The user must own the site of the token domain. Includes commenter emails, never comment secrets.',
+          security: [{ tokenAuth: [] }],
+          parameters: [
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10 } },
+            { name: 'skip', in: 'query', schema: { type: 'integer', default: 0 } }
+          ],
+          responses: {
+            200: { description: '{ comments, total, limit, skip, hasMore }' },
+            403: { description: 'Forbidden' }
+          }
+        }
+      },
+      '/owner/comments/{id}': {
+        delete: {
+          tags: ['Owner'],
+          summary: 'Delete a comment of the site with its replies and votes',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again"). The user must own the site of the token domain.',
+          security: [{ tokenAuth: [] }],
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
+          ],
+          responses: {
+            200: { description: 'Comment deleted ({ _id })' },
+            404: { description: 'Comment not found' }
+          }
+        }
+      },
+      '/owner/pages': {
+        get: {
+          tags: ['Owner'],
+          summary: 'Page view counts of the site',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again"). The user must own the site of the token domain. Same response as GET /visitors/domain.',
+          security: [{ tokenAuth: [] }],
+          responses: {
+            200: { description: '{ domain, pages: [{ pageId, count }] }' }
+          }
+        }
+      },
+
       // Users
+      '/users/me': {
+        get: {
+          tags: ['Users'],
+          summary: 'Current user and token scope',
+          description: 'Legacy tokens: domain null, isOwner false.',
+          security: [{ tokenAuth: [] }],
+          responses: {
+            200: {
+              description: 'Current user',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string' },
+                      email: { type: 'string' },
+                      name: { type: 'string' },
+                      role: { type: 'number' },
+                      domain: { type: 'string', nullable: true },
+                      isOwner: { type: 'boolean' }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        delete: {
+          tags: ['Users'],
+          summary: 'Delete the account and its sites',
+          description:
+            'Requires a domain-scoped token (legacy tokens: 403 "Please sign in again").',
+          security: [{ tokenAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ConfirmCodeInput' }
+              }
+            }
+          },
+          responses: {
+            200: { description: 'Account deleted ({ _id })' },
+            400: { description: 'Missing or invalid confirmation code' }
+          }
+        }
+      },
       '/users/auth': {
         post: {
           tags: ['Users'],

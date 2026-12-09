@@ -1,6 +1,9 @@
 import { RequestHandler } from 'express';
 import jwt from 'jsonwebtoken';
 import User from '@/api/users/model';
+import Site from '@/api/sites/model';
+import { TUser } from '@/types';
+import { getDashboardDomain } from '@/utils';
 
 export function asyncRoute(fn: RequestHandler): RequestHandler {
   return (req, res, next) => {
@@ -15,8 +18,25 @@ export function asyncRoute(fn: RequestHandler): RequestHandler {
   };
 }
 
+export const SCOPED_TOKEN_EXPIRES_IN = '90d';
+
+/**
+ * Signs a domain-scoped token: it only acts on `domain` (the hostname it was issued on).
+ * Legacy tokens (no `domain` claim, 1y) are still accepted by auth().
+ */
+export const signUserToken = (
+  user: Pick<TUser, 'id' | 'email' | 'name' | 'role'>,
+  domain: string
+) =>
+  jwt.sign(
+    { id: user.id, email: user.email, name: user.name, role: user.role, domain },
+    process.env.JWT_SECRET as string,
+    { expiresIn: SCOPED_TOKEN_EXPIRES_IN, algorithm: 'HS256' }
+  );
+
 export const auth = (): RequestHandler => {
   return async (req, res, next) => {
+    req.tokenDomain = undefined;
     const headerToken = req.headers.token;
 
     if (!headerToken || Array.isArray(headerToken)) {
@@ -25,8 +45,11 @@ export const auth = (): RequestHandler => {
     }
 
     try {
-      const decoded = jwt.verify(headerToken, process.env.JWT_SECRET as string) as {
+      const decoded = jwt.verify(headerToken, process.env.JWT_SECRET as string, {
+        algorithms: ['HS256']
+      }) as {
         id: string;
+        domain?: unknown;
       };
 
       const user = await User.findById(decoded.id);
@@ -37,6 +60,9 @@ export const auth = (): RequestHandler => {
       }
 
       req.user = user;
+      if (user && typeof decoded.domain === 'string' && decoded.domain) {
+        req.tokenDomain = decoded.domain;
+      }
       next();
     } catch (e) {
       next();
@@ -44,9 +70,22 @@ export const auth = (): RequestHandler => {
   };
 };
 
+/** True for legacy (unscoped) tokens and for tokens scoped to the website dashboard */
+export const isDashboardToken = (tokenDomain: string | undefined) =>
+  tokenDomain === undefined || tokenDomain === getDashboardDomain();
+
+/**
+ * `admin` / `superAdmin` levels guard the website-dashboard routes: scoped tokens issued
+ * on another domain (e.g. by the widget on a blog) are refused there.
+ */
 export const access = (level?: 'admin' | 'superAdmin'): RequestHandler => {
   return async (req, res, next) => {
     if (!req.user) {
+      res.status(403).json({ message: 'Forbidden' });
+      return;
+    }
+
+    if (level && !isDashboardToken(req.tokenDomain)) {
       res.status(403).json({ message: 'Forbidden' });
       return;
     }
@@ -60,5 +99,50 @@ export const access = (level?: 'admin' | 'superAdmin'): RequestHandler => {
     } else {
       res.status(403).json({ message: 'Forbidden' });
     }
+  };
+};
+
+/** Refuses scoped tokens issued on a domain other than the website dashboard */
+export const dashboardToken = (): RequestHandler => {
+  return (req, res, next) => {
+    if (!isDashboardToken(req.tokenDomain)) {
+      res.status(403).json({ message: 'Forbidden' });
+      return;
+    }
+    next();
+  };
+};
+
+/** Requires a domain-scoped token (legacy tokens -> 403 'Please sign in again') */
+export const scopedToken = (): RequestHandler => {
+  return (req, res, next) => {
+    if (!req.user) {
+      res.status(403).json({ message: 'Forbidden' });
+      return;
+    }
+    if (!req.tokenDomain) {
+      res.status(403).json({ message: 'Please sign in again' });
+      return;
+    }
+    next();
+  };
+};
+
+/** Requires a scoped token whose user owns the site of the token domain; sets req.site */
+export const ownerOfTokenDomain = (): RequestHandler => {
+  const requireScoped = scopedToken();
+  return (req, res, next) => {
+    requireScoped(req, res, () => {
+      Site.findOne({ domain: req.tokenDomain, userId: req.user!._id })
+        .then(site => {
+          if (!site) {
+            res.status(403).json({ message: 'Forbidden' });
+            return;
+          }
+          req.site = site;
+          next();
+        })
+        .catch(next);
+    });
   };
 };

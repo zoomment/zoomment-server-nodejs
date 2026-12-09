@@ -1,8 +1,6 @@
 import Comment from './model';
-import Vote from '@/api/votes/model';
 import Site from '@/api/sites/model';
 import User from '@/api/users/model';
-import mongoose from 'mongoose';
 import * as mailer from '@/services/mailer';
 import { asyncRoute } from '@/services/express';
 import {
@@ -17,14 +15,16 @@ import {
   assertObjectId,
   isObjectId,
   getPagination,
-  isDuplicateKeyError
+  isDuplicateKeyError,
+  domainFromPageId
 } from '@/utils';
 import jwt from 'jsonwebtoken';
 import {
   getCommentPublicData,
   createCommentData,
   getVerificationBaseUrl,
-  shouldSendVerificationEmail
+  shouldSendVerificationEmail,
+  deleteRepliesAndVotes
 } from './helper';
 import { TComment, TUser } from '@/types';
 
@@ -86,7 +86,21 @@ const afterCommentCreated = async (
 
 export const add = asyncRoute(async (req, res) => {
   const input = parseOrThrow(commentSchema, req.body);
-  const user = (req.user ?? undefined) as TUser | undefined;
+  const pageHost = new URL(input.pageUrl).hostname;
+
+  // The comment's domain (used for owner moderation) comes from pageUrl, while it is shown
+  // on pageId: both must name the same site, or a comment could be planted on a site whose
+  // owner cannot see or delete it
+  if (domainFromPageId(input.pageId) !== pageHost) {
+    throw new BadRequestError('pageId does not match pageUrl');
+  }
+
+  let user = (req.user ?? undefined) as TUser | undefined;
+
+  // A domain-scoped token only acts on its own domain: elsewhere the request is a guest's
+  if (user && req.tokenDomain && req.tokenDomain !== pageHost) {
+    user = undefined;
+  }
 
   let email: string;
   let author: string;
@@ -219,21 +233,6 @@ export const listReplies = asyncRoute(async (req, res) => {
   });
 });
 
-/** Collects ids of all comments in the reply tree below `id` */
-const collectDescendantIds = async (id: string) => {
-  const result: string[] = [];
-  let frontier = [id];
-  // Bounded depth to protect against pathological data
-  for (let depth = 0; depth < 20 && frontier.length; depth++) {
-    const children = await Comment.find({ parentId: mongoose.trusted({ $in: frontier }) })
-      .select('_id')
-      .lean();
-    frontier = children.map(c => String(c._id));
-    result.push(...frontier);
-  }
-  return result;
-};
-
 export const remove = asyncRoute(async (req, res) => {
   const id = assertObjectId(req.params.id, 'comment id');
   const secret = optionalString(req.query.secret, 'secret');
@@ -242,6 +241,7 @@ export const remove = asyncRoute(async (req, res) => {
     _id: string;
     secret?: string;
     email?: string;
+    domain?: string;
   }
 
   const query: DeleteQuery = { _id: id };
@@ -250,6 +250,8 @@ export const remove = asyncRoute(async (req, res) => {
     query.secret = secret;
   } else if (req.user) {
     query.email = cleanEmail(req.user.email);
+    // Scoped tokens only act on comments of their own domain
+    if (req.tokenDomain) query.domain = req.tokenDomain;
   } else {
     throw new ForbiddenError();
   }
@@ -260,12 +262,7 @@ export const remove = asyncRoute(async (req, res) => {
     throw new NotFoundError('Comment not found');
   }
 
-  // Cascade: replies and votes of the comment and its replies
-  const replyIds = await collectDescendantIds(id);
-  if (replyIds.length) {
-    await Comment.deleteMany({ _id: mongoose.trusted({ $in: replyIds }) });
-  }
-  await Vote.deleteMany({ commentId: mongoose.trusted({ $in: [id, ...replyIds] }) });
+  await deleteRepliesAndVotes(id);
 
   res.status(200).json({ _id: id });
 });
@@ -288,6 +285,7 @@ export const listBySiteId = asyncRoute(async (req, res) => {
     Comment.countDocuments({ domain: site.domain })
   ]);
 
+  // TODO(cutover): remove secret (the deployed website still uses it to delete comments)
   res.json({
     comments,
     total,

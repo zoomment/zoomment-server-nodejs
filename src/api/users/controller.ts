@@ -2,6 +2,7 @@ import User from './model';
 import Sites from '../sites/model';
 import jwt from 'jsonwebtoken';
 import { asyncRoute } from '@/services/express';
+import { requireConfirmCode } from '@/api/auth/helper';
 import { sendMagicLink } from '@/services/mailer';
 import { cleanEmail, authSchema, BadRequestError, NotFoundError } from '@/utils';
 
@@ -58,6 +59,38 @@ export const remove = asyncRoute(async (req, res) => {
   }
 
   const userId = req.user.id;
+  const { deletedCount } = await User.deleteOne({ _id: userId });
+
+  await Sites.deleteMany({ userId });
+
+  if (deletedCount > 0) {
+    res.status(200).json({ _id: userId });
+  } else {
+    throw new NotFoundError('Account not found');
+  }
+});
+
+/** GET /users/me: current user + token scope (legacy tokens: domain null, isOwner false) */
+export const me = asyncRoute(async (req, res) => {
+  const user = req.user!;
+  const domain = req.tokenDomain ?? null;
+  const isOwner = domain ? !!(await Sites.exists({ domain, userId: user._id })) : false;
+
+  res.json({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    domain,
+    isOwner
+  });
+});
+
+/** DELETE /users/me { code }: deletes the account and its sites (scoped token + confirm code) */
+export const removeMe = asyncRoute(async (req, res) => {
+  await requireConfirmCode(req);
+
+  const userId = req.user!.id;
   const { deletedCount } = await User.deleteOne({ _id: userId });
 
   await Sites.deleteMany({ userId });

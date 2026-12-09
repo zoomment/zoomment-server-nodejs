@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import { auth, profile, remove, getAll } from './controller';
-import { access } from '@/services/express';
+import { auth, profile, remove, getAll, me, removeMe } from './controller';
+import { access, dashboardToken, scopedToken } from '@/services/express';
 
 const router = Router();
 
@@ -10,6 +10,10 @@ router.post('/auth', auth);
 
 router.get('/profile', access(), profile);
 
-router.delete('/', access(), remove);
+router.get('/me', access(), me);
+
+router.delete('/me', scopedToken(), removeMe);
+
+router.delete('/', access(), dashboardToken(), remove);
 
 export default router;

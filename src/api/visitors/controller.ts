@@ -11,6 +11,17 @@ import {
 } from '@/utils';
 import { z } from 'zod';
 
+/** Page view counts grouped by pageId, sorted by most viewed first */
+export const pageViewsByDomain = async (domain: string) => {
+  const pages = await Visitor.aggregate([
+    { $match: { domain } },
+    { $group: { _id: '$pageId', count: { $sum: 1 } } },
+    { $sort: { count: -1 } },
+    { $project: { pageId: '$_id', count: 1, _id: 0 } }
+  ]);
+  return { domain, pages };
+};
+
 const visitorSchema = z.object({
   pageId: z.string('Page ID is required').min(1, 'Page ID is required').max(2048)
 });
@@ -75,16 +86,5 @@ export const countByDomain = asyncRoute(async (req, res) => {
     }
   }
 
-  // Get page view counts grouped by pageId, sorted by most viewed first
-  const pageViewCounts = await Visitor.aggregate([
-    { $match: { domain } },
-    { $group: { _id: '$pageId', count: { $sum: 1 } } },
-    { $sort: { count: -1 } },
-    { $project: { pageId: '$_id', count: 1, _id: 0 } }
-  ]);
-
-  res.status(200).json({
-    domain,
-    pages: pageViewCounts
-  });
+  res.status(200).json(await pageViewsByDomain(domain));
 });

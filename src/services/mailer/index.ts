@@ -77,3 +77,35 @@ export async function sendEmailVerificationLink({
     html: template
   });
 }
+
+export async function sendLoginCode(
+  userEmail: string,
+  code: string,
+  domain: string,
+  purpose: 'login' | 'confirm' = 'login'
+) {
+  const action = purpose === 'confirm' ? 'confirm your action' : 'sign in';
+  const template = generateTemplate({
+    introduction: `
+      Use this code to ${action} on <b>${domain}</b>:
+      <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; margin: 20px 0; text-align: center;">${code}</div>
+      The code expires in 10 minutes. Only enter it on <b>${domain}</b>.
+    `,
+    buttonUrl: '',
+    buttonText: '',
+    epilogue:
+      'If you did not request this code, you can safely ignore this email. Never share it with anyone.'
+  });
+
+  const subject =
+    purpose === 'confirm'
+      ? `${code} is your ${process.env.BRAND_NAME} confirmation code`
+      : `${code} is your ${process.env.BRAND_NAME} sign-in code for ${domain}`;
+
+  await transporter.sendMail({
+    from: `"${process.env.BRAND_NAME}" <${process.env.BOT_EMAIL_ADDR}>`,
+    to: userEmail,
+    subject,
+    html: template
+  });
+}
