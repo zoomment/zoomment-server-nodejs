@@ -1,41 +1,38 @@
 import Visitor from './model';
+import Site from '@/api/sites/model';
 import { asyncRoute } from '@/services/express';
-import { BadRequestError } from '@/utils';
+import {
+  ForbiddenError,
+  parseOrThrow,
+  requiredString,
+  domainFromPageId,
+  getFingerprint,
+  isDuplicateKeyError
+} from '@/utils';
 import { z } from 'zod';
 
 const visitorSchema = z.object({
-  pageId: z.string().min(1, 'Page ID is required')
+  pageId: z.string('Page ID is required').min(1, 'Page ID is required').max(2048)
 });
 
 export const track = asyncRoute(async (req, res) => {
   // Validate input
-  const result = visitorSchema.safeParse({
+  const { pageId } = parseOrThrow(visitorSchema, {
     pageId: req.body.pageId || req.query.pageId
   });
 
-  if (!result.success) {
-    const errors = result.error.issues.map((e: { message: string }) => e.message);
-    throw new BadRequestError(errors.join(', '));
-  }
+  const domain = domainFromPageId(pageId);
+  const fingerprint = getFingerprint(req.headers.fingerprint, true, 'tracking') as string;
 
-  const fingerprint: string = req.headers.fingerprint as string;
-  const { pageId } = result.data;
-
-  // Extract domain from pageId
-  const url = new URL('https://' + pageId);
-  const domain = url.hostname;
-
-  if (!fingerprint) {
-    throw new BadRequestError('Fingerprint required for tracking');
-  }
-
-  const searchCondition = { pageId, fingerprint, domain };
-
-  // Try to find existing visitor, if not found create a new one
-  const existingVisitor = await Visitor.findOne(searchCondition);
-
-  if (!existingVisitor) {
-    await Visitor.create(searchCondition);
+  // Atomic upsert; unique index on (pageId, fingerprint) makes concurrent inserts safe
+  try {
+    await Visitor.updateOne(
+      { pageId, fingerprint },
+      { $setOnInsert: { pageId, fingerprint, domain } },
+      { upsert: true }
+    );
+  } catch (e) {
+    if (!isDuplicateKeyError(e)) throw e;
   }
 
   // Get total unique visitors for this page
@@ -48,11 +45,7 @@ export const track = asyncRoute(async (req, res) => {
 });
 
 export const count = asyncRoute(async (req, res) => {
-  const pageId = (req.body.pageId || req.query.pageId) as string;
-
-  if (!pageId) {
-    throw new BadRequestError('pageId is required');
-  }
+  const pageId = requiredString(req.body.pageId || req.query.pageId, 'pageId');
 
   // Get total unique visitors for this page
   const visitorCount = await Visitor.countDocuments({ pageId });
@@ -63,11 +56,23 @@ export const count = asyncRoute(async (req, res) => {
   });
 });
 
+/**
+ * GET /visitors/domain?domain=example.com
+ * Requires auth; only the owner of the site (or a super admin) can read its stats.
+ */
 export const countByDomain = asyncRoute(async (req, res) => {
-  const domain = (req.body.domain || req.query.domain) as string;
+  const domain = requiredString(req.body.domain || req.query.domain, 'domain');
 
-  if (!domain) {
-    throw new BadRequestError('domain is required');
+  const user = req.user;
+  if (!user) {
+    throw new ForbiddenError();
+  }
+
+  if (user.role !== 2) {
+    const site = await Site.exists({ domain, userId: user.id });
+    if (!site) {
+      throw new ForbiddenError();
+    }
   }
 
   // Get page view counts grouped by pageId, sorted by most viewed first

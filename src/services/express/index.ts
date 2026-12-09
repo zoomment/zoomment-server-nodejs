@@ -2,11 +2,18 @@ import { RequestHandler } from 'express';
 import jwt from 'jsonwebtoken';
 import User from '@/api/users/model';
 
-export const asyncRoute =
-  (fn: RequestHandler): RequestHandler =>
-  (req, res, next) => {
-    Promise.resolve(fn(req, res, next)).catch(next);
+export function asyncRoute(fn: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(err => {
+      // Never forward errors to the error handler once the response has been sent
+      if (res.headersSent) {
+        console.error('Error after response was sent:', err);
+        return;
+      }
+      next(err);
+    });
   };
+}
 
 export const auth = (): RequestHandler => {
   return async (req, res, next) => {

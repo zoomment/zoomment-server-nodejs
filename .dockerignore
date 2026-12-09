@@ -1,0 +1,10 @@
+node_modules
+dist
+logs
+mongo-data
+.git
+.env
+.env.*
+!.env.example
+coverage
+tests

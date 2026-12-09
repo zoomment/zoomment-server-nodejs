@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { track, count, countByDomain } from './controller';
+import { access } from '@/services/express';
 
 const router = Router();
 
@@ -9,7 +10,7 @@ router.post('/', track);
 // Get visitor count for a page
 router.get('/', count);
 
-// Get visitor count for entire domain
-router.get('/domain', countByDomain);
+// Get visitor count for entire domain (site owner or super admin only)
+router.get('/domain', access('admin'), countByDomain);
 
 export default router;

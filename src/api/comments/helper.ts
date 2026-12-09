@@ -4,12 +4,8 @@ import crypto from 'crypto';
 
 interface CommentInput {
   pageUrl: string;
-  email?: string;
-  author?: string;
-  owner?: {
-    email: string;
-    name: string;
-  };
+  email: string;
+  author: string;
   parentId?: string;
   body: string;
   pageId: string;
@@ -17,13 +13,13 @@ interface CommentInput {
 
 export const createCommentData = (obj: CommentInput, user?: TUser) => {
   const url = new URL(obj.pageUrl);
-  const email = cleanEmail(obj.email || obj?.owner?.email || '');
-  const author = sanitizeText(cleanName(obj.author || obj?.owner?.name || ''));
+  const email = cleanEmail(obj.email);
+  const author = sanitizeText(cleanName(obj.author));
   const parentId = obj.parentId;
   const domain = url.hostname;
   const gravatar = crypto.createHash('md5').update(email).digest('hex');
 
-  const isVerified = user && user.email === email;
+  const isVerified = !!user && user.email === email;
 
   const data = {
     body: sanitizeCommentBody(obj.body),
@@ -56,3 +52,36 @@ export const getCommentPublicData = (comment: TComment, user?: TUser) => {
     isVerified: obj.isVerified
   };
 };
+
+/** Base URL for the guest verification link: origin + pathname (query and hash stripped) */
+export const getVerificationBaseUrl = (pageUrl: string) => {
+  const url = new URL(pageUrl);
+  return url.origin + url.pathname;
+};
+
+/**
+ * In-memory throttle: at most one verification email per address per hour.
+ * Per-process only (good enough for a single instance / to stop trivial mail bombing).
+ */
+const VERIFICATION_EMAIL_INTERVAL_MS = 60 * 60 * 1000;
+const verificationEmailSentAt = new Map<string, number>();
+
+export const shouldSendVerificationEmail = (email: string, now = Date.now()) => {
+  const key = email.toLowerCase();
+  const last = verificationEmailSentAt.get(key);
+  if (last !== undefined && now - last < VERIFICATION_EMAIL_INTERVAL_MS) {
+    return false;
+  }
+
+  // Opportunistic cleanup of expired entries
+  if (verificationEmailSentAt.size > 10000) {
+    for (const [k, t] of verificationEmailSentAt) {
+      if (now - t >= VERIFICATION_EMAIL_INTERVAL_MS) verificationEmailSentAt.delete(k);
+    }
+  }
+
+  verificationEmailSentAt.set(key, now);
+  return true;
+};
+
+export const resetVerificationEmailThrottle = () => verificationEmailSentAt.clear();
