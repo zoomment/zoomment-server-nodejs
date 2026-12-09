@@ -52,6 +52,7 @@ const schema = new Schema<TComment>(
 
 // Add indexes for better query performance
 schema.index({ pageId: 1, parentId: 1 });
+schema.index({ parentId: 1, createdAt: 1 });
 schema.index({ domain: 1, createdAt: -1 });
 schema.index({ email: 1 });
 

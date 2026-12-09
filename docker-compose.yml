@@ -9,10 +9,16 @@ services:
 
   zoomment-server:
     image: zoomment-server
+    build: .
     restart: always
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in the host environment (32+ random characters)}
+      # Set when running behind a reverse proxy, e.g. TRUST_PROXY=1 (see README)
+      TRUST_PROXY: ${TRUST_PROXY:-}
     volumes:
       - ./.env.docker:/app/.env:ro
     ports:
-      - 9547:9547
+      # Only reachable from the host; put a reverse proxy (TLS) in front of it
+      - '127.0.0.1:9547:9547'
     depends_on:
       - mongo

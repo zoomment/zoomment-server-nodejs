@@ -1,57 +1,54 @@
 import Reaction from './model';
 import { getPageData } from './helper';
 import { asyncRoute } from '@/services/express';
-import { reactionSchema, BadRequestError, sanitizeText } from '@/utils';
+import {
+  reactionSchema,
+  sanitizeText,
+  parseOrThrow,
+  requiredString,
+  domainFromPageId,
+  getFingerprint,
+  isDuplicateKeyError
+} from '@/utils';
 
 export const add = asyncRoute(async (req, res) => {
   // Validate input
-  const result = reactionSchema.safeParse({
+  const { pageId, reaction } = parseOrThrow(reactionSchema, {
     pageId: req.body.pageId || req.query.pageId,
     reaction: req.body.reaction
   });
 
-  if (!result.success) {
-    const errors = result.error.issues.map((e: { message: string }) => e.message);
-    throw new BadRequestError(errors.join(', '));
-  }
-
-  const fingerprint: string = req.headers.fingerprint as string;
-  const { pageId, reaction } = result.data;
+  const fingerprint = getFingerprint(req.headers.fingerprint, true, 'reacting') as string;
   const sanitizedReaction = sanitizeText(reaction);
+  const domain = domainFromPageId(pageId);
 
-  // Extract domain from pageId
-  const url = new URL('https://' + pageId);
+  // One reaction per (pageId, fingerprint), enforced by a unique index.
+  // Toggle semantics: same reaction -> remove, different -> replace, none -> create.
+  const filter = { pageId, fingerprint };
+  const removed = await Reaction.deleteOne({ ...filter, reaction: sanitizedReaction });
 
-  if (!fingerprint) {
-    throw new BadRequestError('Fingerprint required for reacting');
-  }
-
-  const searchCondition = { pageId, fingerprint, domain: url.hostname };
-  const recordInDB = await Reaction.findOne(searchCondition);
-
-  if (!recordInDB) {
-    await Reaction.create({ ...searchCondition, reaction: sanitizedReaction });
-  } else {
-    if (recordInDB.reaction === sanitizedReaction) {
-      await Reaction.deleteOne({ _id: recordInDB.id });
-    } else {
-      recordInDB.reaction = sanitizedReaction;
-      await recordInDB.save();
+  if (removed.deletedCount === 0) {
+    try {
+      await Reaction.updateOne(
+        filter,
+        { $set: { reaction: sanitizedReaction }, $setOnInsert: { domain } },
+        { upsert: true }
+      );
+    } catch (e) {
+      // A concurrent request inserted the same (pageId, fingerprint) first
+      if (!isDuplicateKeyError(e)) throw e;
+      await Reaction.updateOne(filter, { $set: { reaction: sanitizedReaction } });
     }
   }
 
-  const reactions = await getPageData(searchCondition);
+  const reactions = await getPageData({ pageId, fingerprint });
 
   res.status(200).json(reactions);
 });
 
 export const list = asyncRoute(async (req, res) => {
-  const fingerprint: string = req.headers.fingerprint as string;
-  const pageId = (req.body.pageId || req.query.pageId) as string;
-
-  if (!pageId) {
-    throw new BadRequestError('pageId is required');
-  }
+  const fingerprint = getFingerprint(req.headers.fingerprint, false);
+  const pageId = requiredString(req.body.pageId || req.query.pageId, 'pageId');
 
   const reactions = await getPageData({ pageId, fingerprint });
 

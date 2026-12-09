@@ -4,13 +4,12 @@ export const getPageData = async ({
   fingerprint,
   pageId
 }: {
-  fingerprint: string;
+  fingerprint?: string;
   pageId: string;
 }) => {
-  const userReactionPromise = Reaction.findOne({
-    fingerprint,
-    pageId
-  }).select('reaction -_id');
+  const userReactionPromise = fingerprint
+    ? Reaction.findOne({ fingerprint, pageId }).select('reaction -_id')
+    : Promise.resolve(null);
 
   const aggregationPromise = Reaction.aggregate()
     .match({

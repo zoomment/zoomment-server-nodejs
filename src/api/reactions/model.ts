@@ -25,7 +25,8 @@ const schema = new Schema<TReaction>(
 );
 
 // Add indexes for better query performance
-schema.index({ pageId: 1, fingerprint: 1 });
+// A visitor (fingerprint) holds at most one reaction per page
+schema.index({ pageId: 1, fingerprint: 1 }, { unique: true });
 schema.index({ domain: 1 });
 
 const model = mongoose.model('Reaction', schema);

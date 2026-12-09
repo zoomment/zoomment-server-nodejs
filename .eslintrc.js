@@ -5,7 +5,7 @@ module.exports = {
   parserOptions: {
     ecmaVersion: 2022,
     sourceType: 'module',
-    project: 'tsconfig.json'
+    project: 'tsconfig.eslint.json'
   },
   env: {
     es6: true,

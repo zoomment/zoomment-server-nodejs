@@ -1,37 +1,39 @@
-import mongoose from './services/mongoose';
+import './services/mongoose';
 import { auth } from './services/express';
 import cookieParser from 'cookie-parser';
 import bodyParser from 'body-parser';
 import express, { ErrorRequestHandler } from 'express';
-import http from 'http';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import swaggerUi from 'swagger-ui-express';
 import api from './api';
-import { migrate } from './migrations';
-import { AppError } from '@/utils';
+import { AppError, zodErrorMessage } from '@/utils';
 import { swaggerSpec } from './services/swagger';
+import { ZodError } from 'zod';
 
-// Validate required environment variables
-const requiredEnvVars = ['JWT_SECRET', 'MONGODB_URI'];
-for (const envVar of requiredEnvVars) {
-  if (!process.env[envVar]) {
-    console.error(`Missing required environment variable: ${envVar}`);
-    process.exit(1);
-  }
-}
-
-if (process.env.JWT_SECRET && process.env.JWT_SECRET.length < 15) {
-  console.error('JWT_SECRET must be at least 15 characters');
-  process.exit(1);
-}
+/**
+ * Parses TRUST_PROXY env var for Express' `trust proxy` setting.
+ * unset/empty/"false" -> false, "true" -> true, number -> hop count,
+ * anything else is passed through (e.g. "loopback", "10.0.0.0/8, 127.0.0.1").
+ */
+export const parseTrustProxy = (value: string | undefined): boolean | number | string => {
+  if (value === undefined) return false;
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed.toLowerCase() === 'false') return false;
+  if (trimmed.toLowerCase() === 'true') return true;
+  if (/^\d+$/.test(trimmed)) return parseInt(trimmed, 10);
+  return trimmed;
+};
 
 const app = express();
 
-// Trust proxy - required for express-rate-limit to work correctly behind reverse proxies
-app.set('trust proxy', 1);
+// Only trust X-Forwarded-* headers when explicitly configured (see README)
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
-mongoose.connect(process.env.MONGODB_URI || '');
+// Use the simple (querystring) parser so `?a[$ne]=x` is never turned into an object
+app.set('query parser', 'simple');
+
+app.disable('x-powered-by');
 
 // Rate limiting
 const generalLimiter = rateLimit({
@@ -61,13 +63,15 @@ app.use('/api', generalLimiter);
 app.use('/api/users/auth', authLimiter);
 
 // Health check endpoint
-app.get('/health', (req, res) => {
+const health: express.RequestHandler = (req, res) => {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     uptime: process.uptime()
   });
-});
+};
+app.get('/health', health);
+app.get('/api/health', health);
 
 // Swagger documentation
 app.use(
@@ -87,41 +91,46 @@ app.get('/docs.json', (req, res) => {
 
 app.use('/api', api);
 
-// Error handler
+// JSON 404 for unknown API routes
+app.use('/api', (req, res) => {
+  res.status(404).json({ message: 'Not found' });
+});
+
+// Error handler: always responds with JSON `{ message }`; never leaks internal error details
 // eslint-disable-next-line no-unused-vars
 const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
-  console.error(err);
+  if (res.headersSent) {
+    console.error('Error after response was sent:', err);
+    return;
+  }
 
-  if (err instanceof AppError) {
+  if (err instanceof AppError && err.statusCode < 500) {
     res.status(err.statusCode).json({ message: err.message });
     return;
   }
 
-  const errorMessage = err.message || 'Something went wrong!';
-  const errorStatus = err.status || 500;
-  res.status(errorStatus).json({ message: errorMessage });
+  if (err instanceof ZodError) {
+    res.status(400).json({ message: zodErrorMessage(err) });
+    return;
+  }
+
+  // Mongoose cast errors (e.g. malformed ObjectId) are client errors
+  if (err && err.name === 'CastError') {
+    res.status(400).json({ message: 'Invalid id' });
+    return;
+  }
+
+  // Client errors raised by middleware (e.g. body-parser: malformed JSON, payload too large)
+  const status = Number(err?.status || err?.statusCode);
+  if (err?.expose === true && status >= 400 && status < 500) {
+    res.status(status).json({ message: err.message });
+    return;
+  }
+
+  console.error(err);
+  res.status(500).json({ message: 'Internal server error' });
 };
 
 app.use(errorHandler);
-
-const server = http.createServer(app);
-setImmediate(() => {
-  server.listen(process.env.PORT, () => {
-    console.log('Express server listening on http://localhost:%s/', process.env.PORT);
-    console.log('API Docs available at http://localhost:%s/docs', process.env.PORT);
-  });
-});
-
-if (process.env.MIGRATION) {
-  migrate()
-    .then(() => {
-      console.log('Migration completed successfully');
-      process.exit(0);
-    })
-    .catch(e => {
-      console.error('Migration failed:', e);
-      process.exit(1);
-    });
-}
 
 export default app;

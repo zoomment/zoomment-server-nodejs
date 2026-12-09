@@ -1,39 +1,54 @@
 import { fetchSiteToken } from '@/services/metadata';
 import { asyncRoute } from '@/services/express';
 import Site from './model';
-import { siteSchema, BadRequestError, NotFoundError, UnauthorizedError } from '@/utils';
+import {
+  siteSchema,
+  BadRequestError,
+  NotFoundError,
+  UnauthorizedError,
+  parseOrThrow,
+  assertObjectId,
+  isDuplicateKeyError
+} from '@/utils';
 
 export const add = asyncRoute(async (req, res) => {
   // Validate input
-  const result = siteSchema.safeParse(req.body);
-  if (!result.success) {
-    const errors = result.error.issues.map((e: { message: string }) => e.message);
-    throw new BadRequestError(errors.join(', '));
-  }
+  const data = parseOrThrow(siteSchema, req.body);
 
   if (!req.user) {
     throw new UnauthorizedError();
   }
 
-  const websiteUrl = new URL(result.data.url);
+  const websiteUrl = new URL(data.url);
+  if (websiteUrl.protocol !== 'http:' && websiteUrl.protocol !== 'https:') {
+    throw new BadRequestError('Only http and https URLs are allowed');
+  }
+
   const domain = websiteUrl.hostname;
+
+  // Throws 400 for private/loopback/link-local targets; follows same-host redirects only
   const token = await fetchSiteToken(websiteUrl.href);
 
   if (token !== req.user.id) {
     throw new NotFoundError('Meta tag not found');
   }
 
-  const exists = await Site.findOne({ domain });
-
+  const exists = await Site.exists({ domain });
   if (exists) {
     throw new UnauthorizedError('Website already exists');
   }
 
-  const site = await Site.create({
-    verified: true,
-    userId: req.user.id,
-    domain: websiteUrl.hostname
-  });
+  let site;
+  try {
+    site = await Site.create({
+      verified: true,
+      userId: req.user.id,
+      domain
+    });
+  } catch (e) {
+    if (isDuplicateKeyError(e)) throw new UnauthorizedError('Website already exists');
+    throw e;
+  }
 
   res.json(site);
 });
@@ -53,13 +68,15 @@ export const remove = asyncRoute(async (req, res) => {
     throw new UnauthorizedError();
   }
 
+  const id = assertObjectId(req.params.id, 'site id');
+
   const { deletedCount } = await Site.deleteOne({
     userId: req.user.id,
-    _id: req.params.id
+    _id: id
   });
 
   if (deletedCount > 0) {
-    res.status(200).json({ _id: req.params.id });
+    res.status(200).json({ _id: id });
   } else {
     throw new NotFoundError('Site not found');
   }
