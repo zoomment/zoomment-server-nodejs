@@ -23,9 +23,12 @@ const ownerWithSite = async (email = 'owner@example.com', domain = DOMAIN) => {
   return { user, token, site };
 };
 
-/** Requests a confirm code with the token and returns it (from the mailer mock) */
-const confirmCode = async (token: string) => {
-  const res = await api('post', '/api/auth/code', { token }).send({ purpose: 'confirm' });
+/** Requests a confirm code for an action with the token and returns it (from the mailer mock) */
+const confirmCode = async (
+  token: string,
+  purpose: 'delete-site' | 'delete-account' = 'delete-site'
+) => {
+  const res = await api('post', '/api/auth/code', { token }).send({ purpose });
   expect(res.status).toBe(200);
   const calls = vi.mocked(mailer.sendLoginCode).mock.calls;
   return calls[calls.length - 1][1];
@@ -441,10 +444,51 @@ describe('/api/users/me', () => {
     expect(await User.exists({ email: 'owner@example.com' })).not.toBeNull();
   });
 
+  it('a delete-site code does not delete the account (and vice versa)', async () => {
+    const { user, token } = await ownerWithSite();
+    const siteCode = await confirmCode(token, 'delete-site');
+    const res = await api('delete', '/api/users/me', { token }).send({ code: siteCode });
+    expect(res.status).toBe(400);
+    expect(await User.exists({ _id: user._id })).not.toBeNull();
+
+    const accountCode = await confirmCode(token, 'delete-account');
+    const site = await api('delete', '/api/owner/site', { token }).send({
+      code: accountCode
+    });
+    expect(site.status).toBe(400);
+    expect(await Site.exists({ domain: DOMAIN })).not.toBeNull();
+  });
+
+  it('an owner of sites cannot delete the account from another site', async () => {
+    const { user } = await ownerWithSite();
+    const token = signUserToken(user, 'evil.example.net');
+    const codeRes = await api('post', '/api/auth/code', { token }).send({
+      purpose: 'delete-account'
+    });
+    expect(codeRes.status).toBe(200);
+    const code = vi.mocked(mailer.sendLoginCode).mock.calls[0][1];
+    const res = await api('delete', '/api/users/me', { token }).send({ code });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe('Delete your account from one of your sites');
+    expect(await User.exists({ _id: user._id })).not.toBeNull();
+    expect(await Site.exists({ domain: DOMAIN })).not.toBeNull();
+  });
+
+  it('a user without sites can delete the account from any site', async () => {
+    const { user, token } = await createScopedUser(
+      'plain@example.com',
+      'any.example.org'
+    );
+    const code = await confirmCode(token, 'delete-account');
+    const res = await api('delete', '/api/users/me', { token }).send({ code });
+    expect(res.status).toBe(200);
+    expect(await User.exists({ _id: user._id })).toBeNull();
+  });
+
   it('DELETE with a confirm code deletes the user and their sites', async () => {
     const { user, token } = await ownerWithSite();
     await createSite('second.example.com', user._id);
-    const code = await confirmCode(token);
+    const code = await confirmCode(token, 'delete-account');
     const res = await api('delete', '/api/users/me', { token }).send({ code });
     expect(res.status).toBe(200);
     expect(res.body._id).toBe(user.id);

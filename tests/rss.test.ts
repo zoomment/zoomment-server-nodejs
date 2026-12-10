@@ -63,7 +63,12 @@ describe('GET /api/rss/:domain', () => {
     expect(empty.text).toContain('<channel>');
     expect(empty.text).not.toContain('<item>');
 
-    for (const bad of ['bad_domain!', `${'a'.repeat(254)}.com`, '-x.com']) {
+    for (const bad of [
+      'bad_domain!',
+      `${'a'.repeat(254)}.com`,
+      '-x.com',
+      'localhost:3000'
+    ]) {
       const res = await request(app).get(`/api/rss/${encodeURIComponent(bad)}`);
       expect(res.status).toBe(400);
     }

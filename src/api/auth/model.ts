@@ -1,5 +1,5 @@
 import mongoose, { Schema } from 'mongoose';
-import { TLoginCode } from '@/types';
+import { TLoginCode, CONFIRM_PURPOSES } from '@/types';
 
 const schema = new Schema<TLoginCode>(
   {
@@ -13,7 +13,7 @@ const schema = new Schema<TLoginCode>(
     },
     purpose: {
       type: String,
-      enum: ['login', 'confirm'],
+      enum: ['login', ...CONFIRM_PURPOSES],
       required: true
     },
     codeHash: {
@@ -24,16 +24,11 @@ const schema = new Schema<TLoginCode>(
       type: Number,
       default: 0
     },
-    sentAt: {
-      type: [Date],
-      default: []
-    },
     expiresAt: {
       type: Date,
       required: true
     },
-    // When the document (and its send history) may be removed; outlives expiresAt so the
-    // daily per-email limit survives code expiry
+    // When MongoDB may remove the document
     purgeAt: {
       type: Date,
       required: true

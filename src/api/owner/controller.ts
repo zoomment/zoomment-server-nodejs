@@ -68,7 +68,7 @@ export const connectSite = asyncRoute(async (req, res) => {
 
 /** DELETE /owner/site { code }: disconnects the site (its comments are kept) */
 export const deleteSite = asyncRoute(async (req, res) => {
-  await requireConfirmCode(req);
+  await requireConfirmCode(req, 'delete-site');
 
   const site = req.site!;
   await Site.deleteOne({ _id: site._id });

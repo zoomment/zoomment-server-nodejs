@@ -2,21 +2,19 @@ import crypto from 'crypto';
 import { Request } from 'express';
 import mongoose from 'mongoose';
 import LoginCode from './model';
-import { TLoginCodePurpose } from '@/types';
+import { recordCodeSend } from './throttle';
+import { TLoginCodePurpose, TConfirmPurpose } from '@/types';
 import {
   BadRequestError,
   ForbiddenError,
-  TooManyRequestsError,
+  cleanEmail,
   isDuplicateKeyError
 } from '@/utils';
 
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const MAX_CODE_ATTEMPTS = 5;
-export const CODE_RATE_WINDOW_MS = 10 * 60 * 1000;
-export const MAX_CODES_PER_EMAIL = 3;
-export const CODE_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
-// Bounds brute force to MAX_CODES_PER_EMAIL_PER_DAY * MAX_CODE_ATTEMPTS guesses per email per day
-export const MAX_CODES_PER_EMAIL_PER_DAY = 10;
+// How long an unused code document is kept
+export const CODE_PURGE_MS = 24 * 60 * 60 * 1000;
 
 const INVALID_CODE = 'Invalid or expired code';
 
@@ -33,25 +31,11 @@ export const hashCode = (code: string, key: CodeKey) =>
 
 /**
  * Creates (or replaces) the active code for (email, domain, purpose) and returns it.
- * Throws 429 when more than MAX_CODES_PER_EMAIL codes were sent to the email within
- * CODE_RATE_WINDOW_MS (counted across domains and purposes; stored in the DB so the
- * limit holds across cluster workers).
+ * Throws 429 when the email is over its code limits (see recordCodeSend).
  */
 export const issueCode = async (key: CodeKey): Promise<string> => {
   const now = new Date();
-  const windowStart = now.getTime() - CODE_RATE_WINDOW_MS;
-
-  const dayStart = now.getTime() - CODE_DAILY_WINDOW_MS;
-
-  const existing = await LoginCode.find({ email: key.email }).select('sentAt').lean();
-  const sends = existing.flatMap(doc =>
-    (doc.sentAt || []).map(t => new Date(t).getTime())
-  );
-  const recentSends = sends.filter(t => t > windowStart).length;
-  const dailySends = sends.filter(t => t > dayStart).length;
-  if (recentSends >= MAX_CODES_PER_EMAIL || dailySends >= MAX_CODES_PER_EMAIL_PER_DAY) {
-    throw new TooManyRequestsError('Too many codes requested, please try again later');
-  }
+  await recordCodeSend(key.email, now);
 
   const code = generateCode();
   const update = {
@@ -59,9 +43,8 @@ export const issueCode = async (key: CodeKey): Promise<string> => {
       codeHash: hashCode(code, key),
       attempts: 0,
       expiresAt: new Date(now.getTime() + CODE_TTL_MS),
-      purgeAt: new Date(now.getTime() + CODE_DAILY_WINDOW_MS)
-    },
-    $push: { sentAt: { $each: [now], $slice: -MAX_CODES_PER_EMAIL_PER_DAY } }
+      purgeAt: new Date(now.getTime() + CODE_PURGE_MS)
+    }
   };
 
   try {
@@ -99,7 +82,6 @@ export const verifyCode = async (key: CodeKey, code: unknown): Promise<void> => 
   }
 
   if (doc.attempts > MAX_CODE_ATTEMPTS) {
-    // Keep the document (its sentAt still counts towards the per-email limit)
     await LoginCode.updateOne({ _id: doc._id }, { $set: { codeHash: null } });
     throw new BadRequestError('Too many attempts, please request a new code');
   }
@@ -121,10 +103,11 @@ export const verifyCode = async (key: CodeKey, code: unknown): Promise<void> => 
 };
 
 /**
- * Confirmation for dangerous actions: verifies `req.body.code` against the 'confirm' code
- * of (req.user.email, req.tokenDomain). Requires a scoped token. Throws 400 if invalid.
+ * Confirmation for dangerous actions: verifies `req.body.code` against the code issued for
+ * this action (`purpose`) to (req.user.email, req.tokenDomain). A code confirms only the
+ * action it was requested for. Requires a scoped token. Throws 400 if invalid.
  */
-export const requireConfirmCode = async (req: Request) => {
+export const requireConfirmCode = async (req: Request, purpose: TConfirmPurpose) => {
   if (!req.user || !req.tokenDomain) {
     throw new ForbiddenError('Please sign in again');
   }
@@ -133,7 +116,7 @@ export const requireConfirmCode = async (req: Request) => {
     throw new BadRequestError('Confirmation code is required');
   }
   await verifyCode(
-    { email: req.user.email, domain: req.tokenDomain, purpose: 'confirm' },
+    { email: cleanEmail(req.user.email), domain: req.tokenDomain, purpose },
     code
   );
 };

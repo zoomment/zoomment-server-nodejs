@@ -5,9 +5,9 @@ import { FeedComment, renderFeed } from './feed';
 
 export const FEED_SIZE = 50;
 
-// A hostname (optionally with a port, as pageIds keep it), nothing else
+// A hostname, nothing else (comments store the page's hostname, without a port)
 const DOMAIN_PATTERN =
-  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
 /** GET /rss/:domain: the newest comments of a site (replies included) as RSS 2.0 */
 export const feed = asyncRoute(async (req, res) => {

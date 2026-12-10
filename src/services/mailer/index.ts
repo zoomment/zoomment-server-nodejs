@@ -73,16 +73,37 @@ export async function sendEmailVerificationLink({
   });
 }
 
+/** What each code purpose does, as said in the email (domain is HTML-escaped by the caller) */
+const codeActions = (domain: string, brand: string) => ({
+  login: { text: `sign in on <b>${domain}</b>`, subject: `sign-in code for ${domain}` },
+  'delete-site': {
+    text: `<b>disconnect ${domain}</b> from ${brand}. Its comments are kept, but you will no longer manage them`,
+    subject: `code to disconnect ${domain}`
+  },
+  'delete-account': {
+    text: `<b>permanently delete your ${brand} account</b> and disconnect all your sites. You requested it on <b>${domain}</b>`,
+    subject: `code to DELETE your account`
+  }
+});
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
 export async function sendLoginCode(
   userEmail: string,
   code: string,
   domain: string,
-  purpose: 'login' | 'confirm' = 'login'
+  purpose: 'login' | 'delete-site' | 'delete-account' = 'login'
 ) {
-  const action = purpose === 'confirm' ? 'confirm your action' : 'sign in';
+  const brand = `${process.env.BRAND_NAME}`;
+  const action = codeActions(escapeHtml(domain), escapeHtml(brand))[purpose];
   const template = generateTemplate({
     introduction: `
-      Use this code to ${action} on <b>${domain}</b>:
+      Use this code to ${action.text}:
       <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; margin: 20px 0; text-align: center;">${code}</div>
       The code expires in 10 minutes. Only enter it on <b>${domain}</b>.
     `,
@@ -92,10 +113,8 @@ export async function sendLoginCode(
       'If you did not request this code, you can safely ignore this email. Never share it with anyone.'
   });
 
-  const subject =
-    purpose === 'confirm'
-      ? `${code} is your ${process.env.BRAND_NAME} confirmation code`
-      : `${code} is your ${process.env.BRAND_NAME} sign-in code for ${domain}`;
+  // The subject is plain text: the unescaped domain is fine there
+  const subject = `${code} is your ${brand} ${codeActions(domain, brand)[purpose].subject}`;
 
   await transporter.sendMail({
     from: `"${process.env.BRAND_NAME}" <${process.env.BOT_EMAIL_ADDR}>`,

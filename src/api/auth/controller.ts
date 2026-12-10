@@ -12,6 +12,7 @@ import {
   ForbiddenError
 } from '@/utils';
 import { issueCode, verifyCode } from './helper';
+import { CONFIRM_PURPOSES, TConfirmPurpose } from '@/types';
 
 const emailField = z
   .string('Invalid email address')
@@ -23,7 +24,7 @@ const pageUrlField = z.string('Invalid page URL').max(2048, 'Page URL too long')
 const requestCodeSchema = z.object({
   email: emailField.optional(),
   pageUrl: pageUrlField.optional(),
-  purpose: z.enum(['login', 'confirm'], 'Invalid purpose').default('login')
+  purpose: z.enum(['login', ...CONFIRM_PURPOSES], 'Invalid purpose').default('login')
 });
 
 /**
@@ -64,8 +65,8 @@ const upsertVerifiedUser = async (email: string) => {
 /**
  * POST /auth/code { email, pageUrl, purpose? }
  * Emails a 6-digit code for the page's domain. Always answers { message: 'Code sent' }.
- * purpose 'confirm' (dangerous-action confirmation) needs a scoped token; the code goes
- * to the token user's email for the token domain.
+ * Purposes 'delete-site' / 'delete-account' (confirmation of that one dangerous action)
+ * need a scoped token; the code goes to the token user's email for the token domain.
  */
 export const requestCode = asyncRoute(async (req, res) => {
   const input = parseOrThrow(requestCodeSchema, req.body ?? {});
@@ -73,11 +74,12 @@ export const requestCode = asyncRoute(async (req, res) => {
   let email: string;
   let domain: string;
 
-  if (input.purpose === 'confirm') {
+  const isConfirm = (CONFIRM_PURPOSES as readonly string[]).includes(input.purpose);
+  if (isConfirm) {
     if (!req.user || !req.tokenDomain) {
       throw new ForbiddenError('Please sign in again');
     }
-    email = req.user.email;
+    email = cleanEmail(req.user.email);
     domain = req.tokenDomain;
     if (input.email !== undefined && cleanEmail(input.email) !== email) {
       throw new ForbiddenError();
@@ -93,7 +95,7 @@ export const requestCode = asyncRoute(async (req, res) => {
   }
 
   const code = await issueCode({ email, domain, purpose: input.purpose });
-  await sendLoginCode(email, code, domain, input.purpose);
+  await sendLoginCode(email, code, domain, input.purpose as 'login' | TConfirmPurpose);
 
   res.json({ message: 'Code sent' });
 });

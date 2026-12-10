@@ -176,7 +176,8 @@ const options: swaggerJsdoc.Options = {
             code: {
               type: 'string',
               example: '123456',
-              description: "Code from POST /auth/code with purpose 'confirm'"
+              description:
+                "Code from POST /auth/code with the purpose of this action: 'delete-site' (DELETE /owner/site) or 'delete-account' (DELETE /users/me)"
             }
           }
         },
@@ -517,7 +518,7 @@ const options: swaggerJsdoc.Options = {
           tags: ['Auth'],
           summary: 'Email a 6-digit sign-in or confirmation code',
           description:
-            "The code is bound to the pageUrl hostname. purpose 'confirm' requires a scoped token: the code goes to the token user's email for the token domain (email/pageUrl optional, must match). Always responds { message: 'Code sent' }. Limits: 3 codes per email per 10 min, 10 requests per IP per 15 min.",
+            "The code is bound to the pageUrl hostname. Purposes 'delete-site' and 'delete-account' confirm that one action and require a scoped token: the code goes to the token user's email for the token domain (email/pageUrl optional, must match). Emails are case-insensitive. Always responds { message: 'Code sent' }. Limits: 3 codes per email per 10 min and 10 per day, 10 requests per IP per 15 min.",
           requestBody: {
             required: true,
             content: {
@@ -533,7 +534,7 @@ const options: swaggerJsdoc.Options = {
                     },
                     purpose: {
                       type: 'string',
-                      enum: ['login', 'confirm'],
+                      enum: ['login', 'delete-site', 'delete-account'],
                       default: 'login'
                     }
                   }

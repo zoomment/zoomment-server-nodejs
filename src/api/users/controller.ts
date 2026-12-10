@@ -2,7 +2,7 @@ import User from './model';
 import Sites from '../sites/model';
 import { asyncRoute } from '@/services/express';
 import { requireConfirmCode } from '@/api/auth/helper';
-import { BadRequestError, NotFoundError } from '@/utils';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@/utils';
 
 export const profile = asyncRoute(async (req, res) => {
   if (!req.user) {
@@ -40,14 +40,32 @@ export const me = asyncRoute(async (req, res) => {
   });
 });
 
-/** DELETE /users/me { code }: deletes the account and its sites (scoped token + confirm code) */
+/**
+ * DELETE /users/me { code }: deletes the account and its sites (scoped token + a
+ * 'delete-account' confirm code). An owner of sites must do it from one of them, so a
+ * token from some other site cannot reach the sites the account owns.
+ */
 export const removeMe = asyncRoute(async (req, res) => {
-  await requireConfirmCode(req);
+  const user = req.user;
+  const domain = req.tokenDomain;
+  if (!user || !domain) {
+    throw new ForbiddenError('Please sign in again');
+  }
+  const userId = user.id;
 
-  const userId = req.user!.id;
-  const { deletedCount } = await User.deleteOne({ _id: userId });
+  const [ownsAnySite, ownsTokenSite] = await Promise.all([
+    Sites.exists({ userId }),
+    Sites.exists({ userId, domain })
+  ]);
+  if (ownsAnySite && !ownsTokenSite) {
+    throw new ForbiddenError('Delete your account from one of your sites');
+  }
 
+  await requireConfirmCode(req, 'delete-account');
+
+  // Sites first: if this fails, the account still exists and the delete can be retried
   await Sites.deleteMany({ userId });
+  const { deletedCount } = await User.deleteOne({ _id: userId });
 
   if (deletedCount > 0) {
     res.status(200).json({ _id: userId });

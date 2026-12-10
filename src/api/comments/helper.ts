@@ -22,7 +22,7 @@ export const createCommentData = (obj: CommentInput, user?: TUser) => {
   const domain = url.hostname;
   const gravatar = crypto.createHash('md5').update(email).digest('hex');
 
-  const isVerified = !!user && user.email === email;
+  const isVerified = !!user && cleanEmail(user.email) === email;
 
   const data = {
     body: sanitizeCommentBody(obj.body),
@@ -42,7 +42,7 @@ export const createCommentData = (obj: CommentInput, user?: TUser) => {
 
 export const getCommentPublicData = (comment: TComment, user?: TUser) => {
   const obj = comment.toObject();
-  const isOwn = user && user.email === comment.email;
+  const isOwn = !!user && cleanEmail(user.email) === cleanEmail(comment.email);
 
   return {
     _id: obj._id,

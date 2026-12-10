@@ -23,7 +23,7 @@ $ vim .env
 These are intentionally not listed in `.env.example` (dotenv-safe would then require them in every existing deployment):
 
 - `TRUST_PROXY` – value for Express' [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html) setting. Unset/empty/`false` (default) means `X-Forwarded-For` is ignored. Set it when running behind a reverse proxy (nginx, Cloudflare, a load balancer), otherwise rate limiting sees every client as the proxy's IP. Accepts `true`, a hop count (e.g. `1`), or a list of trusted addresses/subnets (e.g. `loopback, 10.0.0.0/8`). **Previous versions hard-coded `1`; set `TRUST_PROXY=1` to keep that behaviour.**
-- `MIGRATION` – set to `true` to run migrations (deduplicates reactions and builds the unique `{ pageId, fingerprint }` reaction index) and exit.
+- `MIGRATION` – set to `true` to run migrations and exit: deduplicates reactions and builds the unique `{ pageId, fingerprint }` reaction index; lowercases stored emails, merging accounts that differ only by case (run it once after deploying case-insensitive emails).
 
 Run development:
 

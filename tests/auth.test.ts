@@ -4,6 +4,7 @@ import * as mailer from '@/services/mailer';
 import User from '@/api/users/model';
 import Comment from '@/api/comments/model';
 import LoginCode from '@/api/auth/model';
+import { CodeSend } from '@/api/auth/throttle';
 import { signUserToken } from '@/services/express';
 import {
   api,
@@ -106,16 +107,12 @@ describe('POST /api/auth/code', () => {
   it('limits codes per email to 10 per day, even after codes expire', async () => {
     const hour = 60 * 60 * 1000;
     // 10 sends spread over the last 20 hours (none in the last 10 minutes), code long expired
-    await LoginCode.create({
+    await CodeSend.create({
       email: 'daily@example.com',
-      domain: DOMAIN,
-      purpose: 'login',
-      codeHash: null,
       sentAt: Array.from(
         { length: 10 },
         (_, i) => new Date(Date.now() - (i + 1) * 2 * hour)
       ),
-      expiresAt: new Date(Date.now() - hour),
       purgeAt: new Date(Date.now() + 4 * hour)
     });
     const res = await api('post', '/api/auth/code').send({
@@ -126,13 +123,40 @@ describe('POST /api/auth/code', () => {
     expect(mailer.sendLoginCode).not.toHaveBeenCalled();
   });
 
-  it('keeps send history for a day after the code expires', async () => {
-    await requestCode('history@example.com');
-    const doc = await LoginCode.findOne({ email: 'history@example.com' });
-    const day = 24 * 60 * 60 * 1000;
-    expect(doc!.purgeAt.getTime() - doc!.expiresAt.getTime()).toBeGreaterThan(
-      day - 15 * 60 * 1000
+  it('counts sends per address regardless of letter case', async () => {
+    for (const email of ['case@example.com', 'Case@example.com', 'CASE@EXAMPLE.COM']) {
+      const res = await api('post', '/api/auth/code').send({ email, pageUrl: PAGE_URL });
+      expect(res.status).toBe(200);
+    }
+    const res = await api('post', '/api/auth/code').send({
+      email: 'cAsE@example.com',
+      pageUrl: PAGE_URL
+    });
+    expect(res.status).toBe(429);
+    expect(
+      vi.mocked(mailer.sendLoginCode).mock.calls.every(c => c[0] === 'case@example.com')
+    ).toBe(true);
+  });
+
+  it('holds the per-email limit under concurrent requests', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        api('post', '/api/auth/code').send({
+          email: 'race@example.com',
+          pageUrl: PAGE_URL
+        })
+      )
     );
+    expect(results.filter(r => r.status === 200)).toHaveLength(3);
+    expect(results.filter(r => r.status === 429)).toHaveLength(7);
+    expect(mailer.sendLoginCode).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the send history for a day', async () => {
+    await requestCode('history@example.com');
+    const doc = await CodeSend.findOne({ email: 'history@example.com' });
+    const day = 24 * 60 * 60 * 1000;
+    expect(doc!.purgeAt.getTime() - Date.now()).toBeGreaterThan(day - 15 * 60 * 1000);
   });
 
   it('rate-limits per IP', async () => {
@@ -149,14 +173,25 @@ describe('POST /api/auth/code', () => {
     expect(statuses[10]).toBe(429);
   });
 
-  describe("purpose 'confirm'", () => {
+  describe('confirm purposes (delete-site, delete-account)', () => {
+    it("rejects the old generic 'confirm' purpose", async () => {
+      const { token } = await createScopedUser('owner@example.com', DOMAIN);
+      const res = await api('post', '/api/auth/code', { token }).send({
+        purpose: 'confirm'
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('Invalid purpose');
+    });
+
     it('requires a scoped token', async () => {
-      const anonymous = await api('post', '/api/auth/code').send({ purpose: 'confirm' });
+      const anonymous = await api('post', '/api/auth/code').send({
+        purpose: 'delete-site'
+      });
       expect(anonymous.status).toBe(403);
 
       const { token } = await createUser('legacy@example.com');
       const legacy = await api('post', '/api/auth/code', { token }).send({
-        purpose: 'confirm'
+        purpose: 'delete-site'
       });
       expect(legacy.status).toBe(403);
       expect(legacy.body.message).toBe('Please sign in again');
@@ -165,7 +200,7 @@ describe('POST /api/auth/code', () => {
     it("sends the code to the token user's email for the token domain", async () => {
       const { token } = await createScopedUser('owner@example.com', DOMAIN);
       const res = await api('post', '/api/auth/code', { token }).send({
-        purpose: 'confirm',
+        purpose: 'delete-site',
         email: 'owner@example.com',
         pageUrl: PAGE_URL
       });
@@ -174,21 +209,21 @@ describe('POST /api/auth/code', () => {
         'owner@example.com',
         expect.stringMatching(/^\d{6}$/),
         DOMAIN,
-        'confirm'
+        'delete-site'
       );
       const doc = await LoginCode.findOne({ email: 'owner@example.com' });
-      expect(doc?.purpose).toBe('confirm');
+      expect(doc?.purpose).toBe('delete-site');
     });
 
     it('rejects another email or another domain', async () => {
       const { token } = await createScopedUser('owner@example.com', DOMAIN);
       const otherEmail = await api('post', '/api/auth/code', { token }).send({
-        purpose: 'confirm',
+        purpose: 'delete-site',
         email: 'victim@example.com'
       });
       expect(otherEmail.status).toBe(403);
       const otherDomain = await api('post', '/api/auth/code', { token }).send({
-        purpose: 'confirm',
+        purpose: 'delete-site',
         pageUrl: 'https://other.example.com/'
       });
       expect(otherDomain.status).toBe(403);
@@ -197,7 +232,7 @@ describe('POST /api/auth/code', () => {
 
     it('a confirm code cannot be used to sign in', async () => {
       const { token } = await createScopedUser('owner@example.com', DOMAIN);
-      await api('post', '/api/auth/code', { token }).send({ purpose: 'confirm' });
+      await api('post', '/api/auth/code', { token }).send({ purpose: 'delete-site' });
       const code = vi.mocked(mailer.sendLoginCode).mock.calls[0][1];
       const res = await verify('owner@example.com', code);
       expect(res.status).toBe(400);
