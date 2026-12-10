@@ -26,6 +26,22 @@ const requestCodeSchema = z.object({
   purpose: z.enum(['login', 'confirm'], 'Invalid purpose').default('login')
 });
 
+/**
+ * Sign-in runs in the widget on the page itself, so the browser's Origin must be that
+ * page's host. Stops another site from asking for (and phishing) a code for this domain.
+ */
+const assertPageOrigin = (origin: string | undefined, domain: string) => {
+  let host: string | undefined;
+  try {
+    host = origin ? new URL(origin).hostname : undefined;
+  } catch {
+    host = undefined;
+  }
+  if (host !== domain) {
+    throw new ForbiddenError('Sign in from the page itself');
+  }
+};
+
 const verifyCodeSchema = z.object({
   email: emailField,
   code: z.string('Code is required').min(1, 'Code is required').max(20),
@@ -73,6 +89,7 @@ export const requestCode = asyncRoute(async (req, res) => {
     parseOrThrow(z.object({ email: emailField, pageUrl: pageUrlField }), req.body);
     email = cleanEmail(input.email as string);
     domain = httpUrlHostname(input.pageUrl as string);
+    assertPageOrigin(req.get('origin'), domain);
   }
 
   const code = await issueCode({ email, domain, purpose: input.purpose });
@@ -89,6 +106,7 @@ export const verify = asyncRoute(async (req, res) => {
   const input = parseOrThrow(verifyCodeSchema, req.body ?? {});
   const email = cleanEmail(input.email);
   const domain = httpUrlHostname(input.pageUrl);
+  assertPageOrigin(req.get('origin'), domain);
 
   await verifyCode({ email, domain, purpose: 'login' }, input.code);
 

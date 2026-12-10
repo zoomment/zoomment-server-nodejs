@@ -116,12 +116,3 @@ export const httpUrlHostname = (value: string, message = 'Invalid page URL'): st
   }
   return url.hostname;
 };
-
-/** Hostname of DASHBOARD_URL (the website dashboard), or undefined if not configured */
-export const getDashboardDomain = (): string | undefined => {
-  try {
-    return new URL(process.env.DASHBOARD_URL as string).hostname || undefined;
-  } catch {
-    return undefined;
-  }
-};

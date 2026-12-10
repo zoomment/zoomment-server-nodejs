@@ -18,11 +18,25 @@ type Method = 'get' | 'post' | 'delete';
 export const api = (
   method: Method,
   url: string,
-  opts: { token?: string; ip?: string } = {}
+  opts: { token?: string; ip?: string; origin?: string | null } = {}
 ) => {
   const agent = request(app);
   const req = agent[method](url).set('X-Forwarded-For', opts.ip || nextIp());
   if (opts.token) req.set('token', opts.token);
+  if (typeof opts.origin === 'string') req.set('Origin', opts.origin);
+  // Like the widget in a browser: sign-in requests come from the page's own origin
+  if (opts.origin === undefined && url.startsWith('/api/auth/')) {
+    const send = req.send.bind(req);
+    req.send = ((body?: Record<string, unknown>) => {
+      const pageUrl = body && typeof body.pageUrl === 'string' ? body.pageUrl : '';
+      try {
+        req.set('Origin', new URL(pageUrl).origin);
+      } catch {
+        // no page URL: no Origin, as from a non-browser client
+      }
+      return send(body as object);
+    }) as typeof req.send;
+  }
   return req;
 };
 

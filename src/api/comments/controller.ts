@@ -2,7 +2,7 @@ import Comment from './model';
 import Site from '@/api/sites/model';
 import User from '@/api/users/model';
 import * as mailer from '@/services/mailer';
-import { asyncRoute } from '@/services/express';
+import { asyncRoute, signUserToken } from '@/services/express';
 import {
   cleanEmail,
   commentSchema,
@@ -18,7 +18,6 @@ import {
   isDuplicateKeyError,
   domainFromPageId
 } from '@/utils';
-import jwt from 'jsonwebtoken';
 import {
   getCommentPublicData,
   createCommentData,
@@ -59,10 +58,10 @@ const afterCommentCreated = async (
   if (isGuest && shouldSendVerificationEmail(data.email)) {
     const user = await findOrCreateUser(data.email, data.author);
     if (user) {
-      const token = jwt.sign(
+      // Scoped to the page's domain: the link lands on that page, where the widget uses it
+      const token = signUserToken(
         { id: user.id, email: data.email, name: data.author, role: user.role },
-        process.env.JWT_SECRET as string,
-        { expiresIn: '1y', algorithm: 'HS256' }
+        data.domain
       );
 
       mailer

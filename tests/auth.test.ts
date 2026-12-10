@@ -205,6 +205,30 @@ describe('POST /api/auth/code', () => {
   });
 });
 
+describe('sign-in origin', () => {
+  it('refuses code requests and verification from another origin or with no Origin', async () => {
+    const body = { email: 'origin@example.com', pageUrl: PAGE_URL };
+    const other = await api('post', '/api/auth/code', {
+      origin: 'https://evil.example.net'
+    }).send(body);
+    expect(other.status).toBe(403);
+    const none = await api('post', '/api/auth/code', { origin: null }).send(body);
+    expect(none.status).toBe(403);
+    expect(await LoginCode.exists({ email: 'origin@example.com' })).toBeNull();
+
+    const code = await requestCode('origin@example.com');
+    const forged = await api('post', '/api/auth/verify', {
+      origin: 'https://evil.example.net'
+    }).send({
+      email: 'origin@example.com',
+      code,
+      pageUrl: PAGE_URL
+    });
+    expect(forged.status).toBe(403);
+    expect((await verify('origin@example.com', code)).status).toBe(200);
+  });
+});
+
 describe('POST /api/auth/verify', () => {
   it('returns a token scoped to the page domain and verifies the user', async () => {
     // Past guest comments of the address

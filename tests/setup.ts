@@ -4,7 +4,6 @@ import mongoose from 'mongoose';
 vi.mock('@/services/mailer', () => ({
   sendEmailVerificationLink: vi.fn(() => Promise.resolve()),
   sendCommentNotification: vi.fn(() => Promise.resolve()),
-  sendMagicLink: vi.fn(() => Promise.resolve()),
   sendLoginCode: vi.fn(() => Promise.resolve())
 }));
 

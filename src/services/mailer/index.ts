@@ -3,6 +3,16 @@ import dayjs from 'dayjs';
 import { TComment } from '@/types';
 import { generateTemplate } from './template';
 
+/** The URL if it is an absolute http(s) URL (pageUrl is user-supplied) */
+const safeHttpUrl = (value: string): string | null => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
 const transporter = nodemailer.createTransport({
   port: parseInt(`${process.env.BOT_EMAIL_PORT}`) || 465,
   host: process.env.BOT_EMAIL_HOST || 'smtp.gmail.com',
@@ -25,8 +35,9 @@ export async function sendCommentNotification(userEmail: string, comment: TComme
         <div><b>Comment:</b> ${comment.body}</div>
       </div>
     `,
-    buttonUrl: `${process.env.DASHBOARD_URL}/auth`,
-    buttonText: 'Sign in to manage comments',
+    // The owner manages comments from the widget on the page itself
+    buttonUrl: safeHttpUrl(comment.pageUrl) || `${process.env.DASHBOARD_URL}`,
+    buttonText: 'Open the page',
     epilogue: ''
   });
 
@@ -34,22 +45,6 @@ export async function sendCommentNotification(userEmail: string, comment: TComme
     from: `"${process.env.BRAND_NAME}" <${process.env.BOT_EMAIL_ADDR}>`,
     to: userEmail,
     subject: 'You have a new comment!',
-    html: template
-  });
-}
-
-export async function sendMagicLink(userEmail: string, authToken: string) {
-  const template = generateTemplate({
-    introduction: `Click the link below to sign in to your ${process.env.BRAND_NAME} dashboard.`,
-    buttonUrl: `${process.env.DASHBOARD_URL}/dashboard?zoommentToken=${authToken}`,
-    buttonText: `Sign in to ${process.env.BRAND_NAME}`,
-    epilogue: 'If you did not make this request, you can safely ignore this email.'
-  });
-
-  return await transporter.sendMail({
-    from: `"${process.env.BRAND_NAME}" <${process.env.BOT_EMAIL_ADDR}>`,
-    to: userEmail,
-    subject: `Sign in to ${process.env.BRAND_NAME}`,
     html: template
   });
 }

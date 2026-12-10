@@ -453,45 +453,31 @@ describe('/api/users/me', () => {
   });
 });
 
-describe('dashboard routes with scoped tokens', () => {
-  it('GET /api/users works for super admins with legacy and dashboard-domain tokens', async () => {
-    const { token: legacy } = await createUser('admin@example.com', { role: 2 });
-    const legacyRes = await api('get', '/api/users', { token: legacy });
-    expect(legacyRes.status).toBe(200);
-
-    const { token: dashboard } = await createScopedUser(
-      'admin2@example.com',
-      DASHBOARD_DOMAIN,
-      { role: 2 }
-    );
-    const dashboardRes = await api('get', '/api/users', { token: dashboard });
-    expect(dashboardRes.status).toBe(200);
+describe('retired website-dashboard routes', () => {
+  it('the magic link, user list and unconfirmed account delete answer 410', async () => {
+    const { user, token } = await createUser('admin@example.com', { role: 2 });
+    expect(
+      (await api('post', '/api/users/auth').send({ email: 'a@example.com' })).status
+    ).toBe(410);
+    expect((await api('get', '/api/users', { token })).status).toBe(410);
+    expect((await api('delete', '/api/users', { token })).status).toBe(410);
+    expect(await User.exists({ _id: user._id })).not.toBeNull();
   });
 
-  it('GET /api/users -> 403 for a super admin token of another domain', async () => {
-    const { token } = await createScopedUser('admin@example.com', DOMAIN, { role: 2 });
-    const res = await api('get', '/api/users', { token });
-    expect(res.status).toBe(403);
-  });
-
-  it('GET /api/users -> 403 for regular users', async () => {
-    const { token } = await createScopedUser('user@example.com', DASHBOARD_DOMAIN);
-    expect((await api('get', '/api/users', { token })).status).toBe(403);
+  it('a token scoped to the website domain gets no website-dashboard access', async () => {
+    const { token } = await createScopedUser('dash@example.com', DASHBOARD_DOMAIN, {
+      role: 2
+    });
+    expect((await api('get', '/api/sites', { token })).status).toBe(403);
+    const { token: legacy } = await createUser('legacy@example.com');
+    expect((await api('get', '/api/sites', { token: legacy })).status).toBe(200);
   });
 
   it('website dashboard routes refuse widget-domain tokens', async () => {
-    const { user, token, site } = await ownerWithSite();
+    const { token, site } = await ownerWithSite();
     expect((await api('get', '/api/sites', { token })).status).toBe(403);
     expect((await api('get', `/api/comments/sites/${site.id}`, { token })).status).toBe(
       403
     );
-    expect((await api('delete', '/api/users', { token })).status).toBe(403);
-    expect(await User.exists({ _id: user._id })).not.toBeNull();
-
-    const { token: dashboard } = await createScopedUser(
-      'dash@example.com',
-      DASHBOARD_DOMAIN
-    );
-    expect((await api('get', '/api/sites', { token: dashboard })).status).toBe(200);
   });
 });

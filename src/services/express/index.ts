@@ -3,7 +3,6 @@ import jwt from 'jsonwebtoken';
 import User from '@/api/users/model';
 import Site from '@/api/sites/model';
 import { TUser } from '@/types';
-import { getDashboardDomain } from '@/utils';
 
 export function asyncRoute(fn: RequestHandler): RequestHandler {
   return (req, res, next) => {
@@ -70,9 +69,12 @@ export const auth = (): RequestHandler => {
   };
 };
 
-/** True for legacy (unscoped) tokens and for tokens scoped to the website dashboard */
+/**
+ * True for legacy (unscoped) tokens only. The website dashboard is gone, so a token scoped
+ * to the website's own domain (e.g. from the widget on zoomment.com) gets no extra power.
+ */
 export const isDashboardToken = (tokenDomain: string | undefined) =>
-  tokenDomain === undefined || tokenDomain === getDashboardDomain();
+  tokenDomain === undefined;
 
 /**
  * `admin` / `superAdmin` levels guard the website-dashboard routes: scoped tokens issued
