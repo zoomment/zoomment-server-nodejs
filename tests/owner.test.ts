@@ -298,7 +298,7 @@ describe('DELETE /api/owner/comments/:id', () => {
 });
 
 describe('GET /api/owner/pages', () => {
-  it('returns page view counts of the site', async () => {
+  it('returns pages with views, comment counts and site totals, latest activity first', async () => {
     const { token } = await ownerWithSite();
     await Visitor.create([
       { pageId: `${DOMAIN}/a`, fingerprint: '1', domain: DOMAIN },
@@ -306,15 +306,90 @@ describe('GET /api/owner/pages', () => {
       { pageId: `${DOMAIN}/b`, fingerprint: '1', domain: DOMAIN },
       { pageId: 'other.example.com/a', fingerprint: '1', domain: 'other.example.com' }
     ]);
+    await postComment({ pageUrl: `https://${DOMAIN}/b`, pageId: `${DOMAIN}/b` });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await postComment({ pageUrl: `https://${DOMAIN}/c`, pageId: `${DOMAIN}/c` });
+    await postComment({ pageUrl: `https://${DOMAIN}/c`, pageId: `${DOMAIN}/c` });
+
     const res = await api('get', '/api/owner/pages', { token });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({
-      domain: DOMAIN,
-      pages: [
-        { pageId: `${DOMAIN}/a`, count: 2 },
-        { pageId: `${DOMAIN}/b`, count: 1 }
+    expect(res.body.totals).toEqual({ pages: 3, comments: 3, views: 3 });
+    expect(res.body.total).toBe(3);
+    expect(res.body.hasMore).toBe(false);
+    const rows = res.body.pages.map(
+      (p: { pageId: string; views: number; comments: number }) => [
+        p.pageId,
+        p.views,
+        p.comments
       ]
+    );
+    // /c and /b have comments (newest first); /a has only views
+    expect(rows).toEqual([
+      [`${DOMAIN}/c`, 0, 2],
+      [`${DOMAIN}/b`, 1, 1],
+      [`${DOMAIN}/a`, 2, 0]
+    ]);
+    expect(res.body.pages[2].lastCommentAt).toBeNull();
+  });
+
+  it('searches page paths and paginates, keeping site totals', async () => {
+    const { token } = await ownerWithSite();
+    await Visitor.create([
+      { pageId: `${DOMAIN}/blog/one`, fingerprint: '1', domain: DOMAIN },
+      { pageId: `${DOMAIN}/blog/two`, fingerprint: '1', domain: DOMAIN },
+      { pageId: `${DOMAIN}/about`, fingerprint: '1', domain: DOMAIN }
+    ]);
+    const res = await api('get', '/api/owner/pages?q=BLOG&limit=1', { token });
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(2);
+    expect(res.body.pages).toHaveLength(1);
+    expect(res.body.hasMore).toBe(true);
+    expect(res.body.totals.pages).toBe(3);
+
+    const long = await api('get', `/api/owner/pages?q=${'x'.repeat(101)}`, { token });
+    expect(long.status).toBe(400);
+  });
+});
+
+describe('GET /api/owner/comments filters', () => {
+  it('filters by page and searches body, author and email (regex-safe)', async () => {
+    const { token } = await ownerWithSite();
+    await postComment({ body: 'Love the caching part', author: 'Ana' });
+    await postComment({ body: 'Tom & Jerry (a+b)', author: 'Bob' });
+    await postComment({
+      body: 'Other page',
+      author: 'Cy',
+      pageUrl: `https://${DOMAIN}/other`,
+      pageId: `${DOMAIN}/other`
     });
+
+    const byPage = await api(
+      'get',
+      `/api/owner/comments?pageId=${encodeURIComponent(`${DOMAIN}/other`)}`,
+      {
+        token
+      }
+    );
+    expect(byPage.body.total).toBe(1);
+    expect(byPage.body.comments[0].author).toBe('Cy');
+
+    const byBody = await api('get', '/api/owner/comments?q=CACHING', { token });
+    expect(byBody.body.comments.map((c: { author: string }) => c.author)).toEqual([
+      'Ana'
+    ]);
+
+    const special = await api(
+      'get',
+      `/api/owner/comments?q=${encodeURIComponent('& Jerry (a+b)')}`,
+      { token }
+    );
+    expect(special.status).toBe(200);
+    expect(special.body.comments.map((c: { author: string }) => c.author)).toEqual([
+      'Bob'
+    ]);
+
+    const byAuthor = await api('get', '/api/owner/comments?q=bob', { token });
+    expect(byAuthor.body.total).toBe(1);
   });
 });
 
